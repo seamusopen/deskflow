@@ -1316,34 +1316,46 @@ bool OSXComputer::updateComputerShape(const CGDirectDisplayID, const CGDisplayCh
   return updateComputerShape();
 }
 
+static std::vector<CGDirectDisplayID> getActiveDisplayIDs()
+{
+  CGDisplayCount displayCount = 0;
+  if (CGGetActiveDisplayList(0, nullptr, &displayCount) != CGDisplayNoErr || displayCount == 0) {
+    return {};
+  }
+
+  std::vector<CGDirectDisplayID> displays(displayCount);
+  if (CGGetActiveDisplayList(displayCount, displays.data(), &displayCount) != CGDisplayNoErr) {
+    return {};
+  }
+
+  displays.resize(displayCount);
+  return displays;
+}
+
+std::vector<QRect> OSXComputer::getDisplayBounds() const
+{
+  std::vector<QRect> bounds;
+  for (const auto display : getActiveDisplayIDs()) {
+    const auto rect = CGDisplayBounds(display);
+    bounds.emplace_back(
+        static_cast<int>(rect.origin.x), static_cast<int>(rect.origin.y), static_cast<int>(rect.size.width),
+        static_cast<int>(rect.size.height)
+    );
+  }
+  return bounds;
+}
+
 bool OSXComputer::updateComputerShape()
 {
-  // get info for each display
-  CGDisplayCount displayCount = 0;
-
-  if (CGGetActiveDisplayList(0, nullptr, &displayCount) != CGDisplayNoErr) {
-    return false;
-  }
-
-  if (displayCount == 0) {
-    return false;
-  }
-
-  CGDirectDisplayID *displays = new CGDirectDisplayID[displayCount];
-  if (displays == nullptr) {
-    return false;
-  }
-
-  if (CGGetActiveDisplayList(displayCount, displays, &displayCount) != CGDisplayNoErr) {
-    delete[] displays;
+  const auto displays = getActiveDisplayIDs();
+  if (displays.empty()) {
     return false;
   }
 
   // get smallest rect enclosing all display rects
   CGRect totalBounds = CGRectZero;
-  for (CGDisplayCount i = 0; i < displayCount; ++i) {
-    CGRect bounds = CGDisplayBounds(displays[i]);
-    totalBounds = CGRectUnion(totalBounds, bounds);
+  for (const auto display : displays) {
+    totalBounds = CGRectUnion(totalBounds, CGDisplayBounds(display));
   }
 
   // get shape of default computer
@@ -1358,13 +1370,12 @@ bool OSXComputer::updateComputerShape()
   m_xCenter = (rect.origin.x + rect.size.width) / 2;
   m_yCenter = (rect.origin.y + rect.size.height) / 2;
 
-  delete[] displays;
   // We want to notify the peer computer whether we are primary computer or not
   sendEvent(EventTypes::ComputerShapeChanged);
 
   LOG_DEBUG(
-      "computer shape: center=%d,%d size=%dx%d on %u %s", m_x, m_y, m_w, m_h, displayCount,
-      (displayCount == 1) ? "display" : "displays"
+      "computer shape: center=%d,%d size=%dx%d on %zu %s", m_x, m_y, m_w, m_h, displays.size(),
+      (displays.size() == 1) ? "display" : "displays"
   );
 
   return true;

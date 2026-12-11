@@ -19,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Fetch the upstream base tag
+        run: git fetch --no-tags https://github.com/deskflow/deskflow.git refs/tags/v1.27.0:refs/tags/v1.27.0
       - uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: amd64

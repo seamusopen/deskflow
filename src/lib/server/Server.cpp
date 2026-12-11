@@ -27,6 +27,7 @@
 #include "server/ClientProxy1_8.h"
 #include "server/ClientProxyUnknown.h"
 #include "server/PrimaryClient.h"
+#include "server/ReverseInputGeometry.h"
 
 #include <algorithm>
 #ifdef _WIN32
@@ -1131,39 +1132,33 @@ void Server::startReverseInput(ClientProxy1_8 *client, int32_t x, int32_t y)
 
   const auto grant = deskflow::ReverseInput::position(deskflow::ReverseInput::Type::Start, x, y);
   if (m_reverseClient != nullptr || (m_active != m_primaryClient && m_active != client) || m_activeSaver != nullptr ||
-      isLockedToComputerServer() || getNeighbor(client, edge, x, y) != m_primaryClient) {
+      isLockedToComputer() || getNeighbor(client, edge, x, y) != m_primaryClient) {
     client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
     return;
   }
 
-  int32_t left, top, width, height;
-  m_computer->getShape(left, top, width, height);
-  if (width <= 0 || height <= 0) {
+  auto *platformComputer = m_computer->getPlatformComputer();
+  auto displays = platformComputer->getDisplayBounds();
+  const auto entry = reverseInputEntryPoint(displays, edge, {x, y});
+  if (!entry) {
     client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
     return;
   }
-  if (edge == Left || edge == Right) {
-    x = edge == Left ? left + width - 1 : left;
-  } else {
-    y = edge == Top ? top + height - 1 : top;
-  }
-  x = std::clamp(x, left, left + width - 1);
-  y = std::clamp(y, top, top + height - 1);
   if (m_active == client) {
     // Return the Mac's pointer first so the Windows client receives the leave before the grant.
-    switchComputer(m_primaryClient, x, y, false);
+    switchComputer(m_primaryClient, entry->x(), entry->y(), false);
     if (m_active != m_primaryClient) {
       client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
       return;
     }
   }
   stopSwitch();
-  m_x = x;
-  m_y = y;
+  m_x = entry->x();
+  m_y = entry->y();
   m_xDelta = m_yDelta = m_xDelta2 = m_yDelta2 = 0;
   m_reverseEdge = edge;
+  m_reverseDisplayBounds = std::move(displays);
   m_reverseClient = client;
-  auto *platformComputer = m_computer->getPlatformComputer();
   platformComputer->setReverseInputReceiving(true);
   platformComputer->fakeMouseMove(m_x, m_y);
   client->sendReverseInput(grant);
@@ -1182,6 +1177,7 @@ void Server::stopReverseInput(bool notify)
     platformComputer->fakeMouseButton(button, false);
   }
   m_reverseButtons.clear();
+  m_reverseDisplayBounds.clear();
   platformComputer->setReverseInputReceiving(false);
   if (notify) {
     client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
@@ -1190,25 +1186,13 @@ void Server::stopReverseInput(bool notify)
 
 void Server::moveReversePointer(int32_t dx, int32_t dy)
 {
-  using enum Direction;
-  int32_t left, top, width, height;
-  m_computer->getShape(left, top, width, height);
-  if (width <= 0 || height <= 0) {
+  const auto position = moveReverseInputPointer(m_reverseDisplayBounds, m_reverseEdge, {m_x, m_y}, {dx, dy});
+  if (!position) {
     stopReverseInput();
     return;
   }
-  const int32_t right = left + width - 1;
-  const int32_t bottom = top + height - 1;
-  int32_t x = m_x + dx;
-  int32_t y = m_y + dy;
-  if ((m_reverseEdge == Left && x > right) || (m_reverseEdge == Right && x < left) ||
-      (m_reverseEdge == Top && y > bottom) || (m_reverseEdge == Bottom && y < top)) {
-    stopReverseInput();
-    return;
-  }
-
-  m_x = std::clamp(x, left, right);
-  m_y = std::clamp(y, top, bottom);
+  m_x = position->x();
+  m_y = position->y();
   m_computer->getPlatformComputer()->fakeMouseMove(m_x, m_y);
 }
 

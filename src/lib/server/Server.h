@@ -17,6 +17,7 @@
 #include "deskflow/MouseTypes.h"
 #include "server/Config.h"
 
+#include <QRect>
 #include <climits>
 #include <map>
 #include <set>
@@ -388,6 +389,7 @@ private:
 
   ClientProxy1_8 *m_reverseClient = nullptr;
   Direction m_reverseEdge = Direction::NoDirection;
+  std::vector<QRect> m_reverseDisplayBounds;
   std::set<ButtonID> m_reverseButtons;
 
   // current configuration

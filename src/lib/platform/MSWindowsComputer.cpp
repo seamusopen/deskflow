@@ -374,7 +374,7 @@ bool MSWindowsComputer::isReverseInputEdge(int32_t x, int32_t y) const
 
 bool MSWindowsComputer::beginReverseInput(int32_t x, int32_t y)
 {
-  if (m_isOnComputer || !isReverseInputEdge(x, y) || !canLeave()) {
+  if (m_isOnComputer || !isReverseInputEdge(x, y) || !isReverseInputEdge(m_xCursor, m_yCursor) || !canLeave()) {
     return false;
   }
 
@@ -1355,8 +1355,10 @@ bool MSWindowsComputer::onMouseMove(int32_t mx, int32_t my)
   saveMousePosition(mx, my);
 
   if (m_isOnComputer || (m_allowReverseInput && !m_reverseInputActive)) {
-    // motion on primary computer
-    sendEvent(EventTypes::PrimaryComputerMotionOnPrimary, MotionInfo::alloc(m_xCursor, m_yCursor));
+    // The Windows client only needs to notify Deskflow when motion reaches a sharing edge.
+    if (m_isPrimary || isReverseInputEdge(mx, my)) {
+      sendEvent(EventTypes::PrimaryComputerMotionOnPrimary, MotionInfo::alloc(m_xCursor, m_yCursor));
+    }
   } else {
     // the motion is on the secondary computer, so we warp mouse back to
     // center on the server computer. if we don't do this, then the mouse

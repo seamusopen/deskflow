@@ -17,6 +17,9 @@
 #include "deskflow/ISecondaryComputer.h"
 #include "deskflow/OptionTypes.h"
 
+#include <QRect>
+#include <vector>
+
 class IClipboard;
 
 //! Computer interface
@@ -146,6 +149,10 @@ public:
   Return true iff this computer is a primary computer.
   */
   virtual bool isPrimary() const = 0;
+  virtual std::vector<QRect> getDisplayBounds() const
+  {
+    return {};
+  }
   virtual void setReverseInputReceiving(bool)
   {
   }

@@ -612,9 +612,8 @@ static bool mouseHookHandler(WPARAM wParam, int32_t x, int32_t y, int32_t data)
         inside = (y >= g_yComputer + g_hComputer - g_zoneSize);
       }
 
-      if (g_isPrimary || inside) {
-        PostThreadMessage(g_threadID, DESKFLOW_MSG_MOUSE_MOVE, x, y);
-      }
+      // Report moves away from the edge so the next attempt can start at the same point.
+      PostThreadMessage(g_threadID, DESKFLOW_MSG_MOUSE_MOVE, x, y);
 
       // Leave the Windows cursor free until the peer grants reverse input.
       return g_isPrimary && inside && !bogus;
