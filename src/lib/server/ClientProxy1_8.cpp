@@ -7,15 +7,39 @@
 #include "base/Log.h"
 #include "deskflow/KeyboardLayoutManager.h"
 #include "deskflow/ProtocolUtil.h"
+#include "deskflow/ReverseInput.h"
+#include "server/Server.h"
 
 #include "ClientProxy1_8.h"
+
+#include <cstring>
 
 ClientProxy1_8::ClientProxy1_8(
     const std::string &name, deskflow::IStream *adoptedStream, Server *server, IEventQueue *events
 )
-    : ClientProxy1_7(name, adoptedStream, server, events)
+    : ClientProxy1_7(name, adoptedStream, server, events),
+      m_server(server)
 {
   synchronizeLanguages();
+}
+
+bool ClientProxy1_8::parseMessage(const uint8_t *code)
+{
+  if (std::memcmp(code, deskflow::ReverseInput::s_format, 4) != 0) {
+    return ClientProxy1_7::parseMessage(code);
+  }
+
+  deskflow::ReverseInput input;
+  if (!input.read(getStream())) {
+    return false;
+  }
+  m_server->handleReverseInput(this, input);
+  return true;
+}
+
+void ClientProxy1_8::sendReverseInput(const deskflow::ReverseInput &input) const
+{
+  input.write(getStream());
 }
 
 void ClientProxy1_8::synchronizeLanguages() const

@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+# SPDX-License-Identifier: MIT
+
+name: Bidirectional input Windows build
+
+on:
+  push:
+    branches: [feature/bidirectional-input]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: amd64
+          spectre: true
+      - uses: ./.github/actions/install-dependencies
+        id: deps
+        with:
+          qt-version: '6.12'
+          vcpkg-triplet: x64-windows-release
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILD_TESTS=ON ${{ steps.deps.outputs.vcpkg-cmake-config }}
+      - name: Build
+        run: cmake --build build --parallel 4
+      - name: Test
+        run: ctest --test-dir build/src/unittests --output-on-failure
+      - name: Package
+        run: cpack --config build/CPackConfig.cmake -B dist -G ZIP
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deskflow-bidirectional-win-x64
+          path: dist/*.zip
+          if-no-files-found: error

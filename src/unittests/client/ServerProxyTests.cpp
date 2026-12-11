@@ -12,6 +12,7 @@
 #include "client/ServerProxy.h"
 #include "deskflow/AppUtil.h"
 #include "deskflow/ProtocolTypes.h"
+#include "deskflow/ReverseInput.h"
 #include "io/IStream.h"
 
 #include <QTest>
@@ -79,8 +80,14 @@ public:
     return static_cast<uint32_t>(bytesToRead);
   }
 
-  void write(const void *, uint32_t) override
+  void write(const void *bytes, uint32_t size) override
   {
+    m_written.append(static_cast<const char *>(bytes), size);
+  }
+
+  const std::string &written() const
+  {
+    return m_written;
   }
 
   void flush() override
@@ -117,6 +124,7 @@ public:
 
 private:
   std::deque<std::string> m_chunks;
+  std::string m_written;
   bool m_inputShutdown = false;
 };
 
@@ -326,6 +334,39 @@ void ServerProxyTests::parseHandshakeMessage_protocolError_queuesRefusalRequest(
   QVERIFY(request->kind() == Client::DisconnectRequest::Kind::Refuse);
   QVERIFY(request->refusalReason() == deskflow::core::ConnectionRefusal::ProtocolError);
   QCOMPARE(QString::fromUtf8(request->message()), QStringLiteral("server reported a protocol error"));
+}
+
+void ServerProxyTests::reverseInput_roundTripsSignedDeltas()
+{
+  using deskflow::ReverseInput;
+  FakeStream stream;
+  ReverseInput::position(ReverseInput::Type::Move, -512, 227).write(&stream);
+  QCOMPARE(stream.written().substr(0, 4), std::string("DRVI"));
+
+  stream.push(stream.written().substr(4));
+  ReverseInput received;
+  QVERIFY(received.read(&stream));
+  QVERIFY(received.type == ReverseInput::Type::Move);
+  QCOMPARE(static_cast<int16_t>(received.values[0]), -512);
+  QCOMPARE(static_cast<int16_t>(received.values[1]), 227);
+}
+
+void ServerProxyTests::reverseInput_rejectsIncompleteOrUnknownEvents()
+{
+  using deskflow::ReverseInput;
+  FakeStream encoded;
+  ReverseInput{ReverseInput::Type::Start}.write(&encoded);
+
+  FakeStream incomplete;
+  incomplete.push(encoded.written().substr(4, 1));
+  ReverseInput received;
+  QVERIFY(!received.read(&incomplete));
+
+  FakeStream unknown;
+  auto bytes = encoded.written().substr(4);
+  bytes[0] = 0;
+  unknown.push(bytes);
+  QVERIFY(!received.read(&unknown));
 }
 
 QTEST_MAIN(ServerProxyTests)

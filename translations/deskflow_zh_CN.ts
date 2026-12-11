@@ -1118,6 +1118,14 @@ Enabling this setting will disable the server config GUI.</source>
         <translation>防止此计算机进入睡眠状态</translation>
     </message>
     <message>
+        <source>Enable on a Mac server and a Windows client. Both computers must use a trusted encrypted connection.</source>
+        <translation>在 Mac 服务端和 Windows 客户端都启用。两台电脑必须通过受信任的加密连接配对。</translation>
+    </message>
+    <message>
+        <source>Enable bidirectional keyboard and mouse</source>
+        <translation>启用双向键鼠共享</translation>
+    </message>
+    <message>
         <source>Tray icon style</source>
         <translation>托盘图标样式</translation>
     </message>

@@ -184,6 +184,9 @@ enum class EventTypes : uint32_t
   /// This event is sent when mouse wheel is rotated. Event data is a pointer to WheelInfo.
   PrimaryComputerWheel,
 
+  /// The client can no longer capture local input, for example because the desktop changed.
+  PrimaryComputerCaptureLost,
+
   /// This event is sent when screensaver is activated.
   PrimaryScreenSaverActivated,
 

@@ -23,6 +23,7 @@
 #include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
+#include "deskflow/ReverseInput.h"
 #include "deskflow/StreamChunker.h"
 #include "deskflow/ipc/CoreIpc.h"
 #include "net/IDataSocket.h"
@@ -32,8 +33,23 @@
 
 #include <QMetaEnum>
 
+#include <array>
 #include <cstdlib>
 #include <cstring>
+
+namespace {
+constexpr std::array s_reverseCaptureEvents{
+    EventTypes::PrimaryComputerMotionOnPrimary,
+    EventTypes::PrimaryComputerMotionOnSecondary,
+    EventTypes::PrimaryComputerButtonDown,
+    EventTypes::PrimaryComputerButtonUp,
+    EventTypes::PrimaryComputerWheel,
+    EventTypes::PrimaryComputerCaptureLost,
+    EventTypes::KeyStateKeyDown,
+    EventTypes::KeyStateKeyRepeat,
+    EventTypes::KeyStateKeyUp
+};
+}
 
 //
 // Client
@@ -218,6 +234,7 @@ void Client::getCursorPos(int32_t &x, int32_t &y) const
 
 void Client::enter(int32_t xAbs, int32_t yAbs, uint32_t, KeyModifierMask mask, bool)
 {
+  stopReverseInput(true);
   m_active = true;
   if (m_relativeMouseMoves && m_hasRelativeRestorePosition) {
     xAbs = m_relativeRestoreX;
@@ -315,6 +332,7 @@ void Client::screensaver(bool activate)
 
 void Client::resetOptions()
 {
+  setReverseInputEdge(Direction::NoDirection);
   m_relativeMouseMoves = false;
   m_hasRelativeRestorePosition = false;
   m_computer->resetOptions();
@@ -327,6 +345,7 @@ void Client::setOptions(const OptionsList &options)
     return;
   }
 
+  auto reverseEdge = Direction::NoDirection;
   for (auto index = options.begin(); index != options.end(); ++index) {
     const OptionID id = *index;
     if (id == kOptionClipboardSharing) {
@@ -350,6 +369,12 @@ void Client::setOptions(const OptionsList &options)
           saveRelativeRestorePosition();
         }
       }
+    } else if (id == kOptionReverseInputEdge) {
+      index++;
+      if (index != options.end() && *index >= static_cast<uint32_t>(Direction::FirstDirection) &&
+          *index <= static_cast<uint32_t>(Direction::LastDirection)) {
+        reverseEdge = static_cast<Direction>(*index);
+      }
     }
   }
 
@@ -359,6 +384,108 @@ void Client::setOptions(const OptionsList &options)
   }
 
   m_computer->setOptions(options);
+  setReverseInputEdge(reverseEdge);
+}
+
+void Client::setReverseInputEdge(Direction edge)
+{
+  if (!m_reverseHandlersInstalled || edge == m_reverseEdge) {
+    return;
+  }
+  stopReverseInput(true);
+  m_reverseEdge = m_computer->getPlatformComputer()->setReverseInputEdge(edge) ? edge : Direction::NoDirection;
+}
+
+void Client::stopReverseInput(bool notify)
+{
+  if (m_reverseCapture == ReverseCapture::Idle) {
+    return;
+  }
+
+  m_reverseCapture = ReverseCapture::Idle;
+  m_computer->getPlatformComputer()->endReverseInput();
+  if (notify) {
+    deskflow::ReverseInput{deskflow::ReverseInput::Type::Stop}.write(m_stream);
+  }
+}
+
+void Client::onReverseInput(const deskflow::ReverseInput &input)
+{
+  using enum deskflow::ReverseInput::Type;
+  if (input.type == Stop) {
+    stopReverseInput(false);
+  } else if (input.type == Start && m_reverseCapture == ReverseCapture::WaitingForServer) {
+    const auto x = static_cast<int16_t>(input.values[0]);
+    const auto y = static_cast<int16_t>(input.values[1]);
+    if (m_ready && !m_active && m_computer->getPlatformComputer()->beginReverseInput(x, y)) {
+      m_reverseCapture = ReverseCapture::Active;
+      LOG_INFO("forwarding local keyboard and mouse to the server");
+    } else {
+      stopReverseInput(true);
+    }
+  }
+}
+
+void Client::handleReverseCaptureEvent(const Event &event)
+{
+  using deskflow::ReverseInput;
+  using enum ReverseInput::Type;
+  using enum EventTypes;
+  const auto type = event.getType();
+  if (type == PrimaryComputerCaptureLost) {
+    stopReverseInput(true);
+    return;
+  }
+  if (type == PrimaryComputerMotionOnPrimary) {
+    const auto *motion = static_cast<const IPlatformComputer::MotionInfo *>(event.getData());
+    if (m_ready && m_reverseCapture == ReverseCapture::Idle &&
+        m_computer->getPlatformComputer()->isReverseInputEdge(motion->m_x, motion->m_y)) {
+      m_reverseCapture = ReverseCapture::WaitingForServer;
+      ReverseInput::position(Start, motion->m_x, motion->m_y).write(m_stream);
+    }
+    return;
+  }
+
+  if (m_reverseCapture != ReverseCapture::Active) {
+    return;
+  }
+  switch (type) {
+  case PrimaryComputerMotionOnSecondary: {
+    const auto *motion = static_cast<const IPlatformComputer::MotionInfo *>(event.getData());
+    ReverseInput::position(Move, motion->m_x, motion->m_y).write(m_stream);
+    break;
+  }
+  case PrimaryComputerWheel: {
+    const auto *wheel = static_cast<const IPlatformComputer::WheelInfo *>(event.getData());
+    ReverseInput::position(Wheel, wheel->m_xDelta, wheel->m_yDelta).write(m_stream);
+    break;
+  }
+  case PrimaryComputerButtonDown:
+  case PrimaryComputerButtonUp: {
+    const auto *button = static_cast<const IPlatformComputer::ButtonInfo *>(event.getData());
+    ReverseInput{type == PrimaryComputerButtonDown ? ButtonDown : ButtonUp, {button->m_button}}.write(m_stream);
+    break;
+  }
+  case KeyStateKeyDown:
+  case KeyStateKeyRepeat:
+  case KeyStateKeyUp: {
+    const auto *key = static_cast<const IPlatformComputer::KeyInfo *>(event.getData());
+    auto keyType = KeyDown;
+    if (type == KeyStateKeyRepeat) {
+      keyType = KeyRepeat;
+    } else if (type == KeyStateKeyUp) {
+      keyType = KeyUp;
+    }
+    ReverseInput{
+        keyType,
+        {static_cast<uint16_t>(key->m_key), static_cast<uint16_t>(key->m_mask), key->m_button,
+         static_cast<uint16_t>(key->m_count)}
+    }.write(m_stream);
+    break;
+  }
+  default:
+    break;
+  }
 }
 
 void Client::saveRelativeRestorePosition()
@@ -482,6 +609,12 @@ bool Client::setupComputer(int16_t protocolMinor)
     break;
   case 8:
     m_server = new ServerProxy1_8(this, m_stream, m_events);
+    if (m_useSecureNetwork && Settings::value(Settings::Core::BidirectionalInput).toBool()) {
+      m_reverseHandlersInstalled = true;
+      for (const auto type : s_reverseCaptureEvents) {
+        m_events->addHandler(type, getEventTarget(), [this](const auto &event) { handleReverseCaptureEvent(event); });
+      }
+    }
     break;
   default:
     break;
@@ -489,6 +622,7 @@ bool Client::setupComputer(int16_t protocolMinor)
 
   if (m_server != nullptr) {
     m_events->addHandler(EventTypes::ComputerShapeChanged, getEventTarget(), [this](const auto &) {
+      stopReverseInput(true);
       handleShapeChanged();
     });
     m_events->addHandler(EventTypes::ClipboardGrabbed, getEventTarget(), [this](const auto &e) {
@@ -540,10 +674,20 @@ void Client::cleanupConnection()
 void Client::cleanupComputer()
 {
   if (m_server != nullptr) {
+    if (m_reverseHandlersInstalled) {
+      stopReverseInput(false);
+      m_computer->getPlatformComputer()->setReverseInputEdge(Direction::NoDirection);
+      m_reverseEdge = Direction::NoDirection;
+      for (const auto type : s_reverseCaptureEvents) {
+        m_events->removeHandler(type, getEventTarget());
+      }
+      m_reverseHandlersInstalled = false;
+    }
     if (m_ready) {
       m_computer->disable();
       m_ready = false;
     }
+    m_active = false;
     m_events->removeHandler(EventTypes::ComputerShapeChanged, getEventTarget());
     m_events->removeHandler(EventTypes::ClipboardGrabbed, getEventTarget());
     delete m_server;

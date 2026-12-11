@@ -668,6 +668,12 @@ void OSXKeyState::postKeyboardKey(CGKeyCode virtualKey, bool keyDown)
   CGEventRef event = CGEventCreateKeyboardEvent(nullptr, virtualKey, keyDown);
   if (event) {
     CGEventSetFlags(event, getKeyboardEventFlags());
+    if (m_tagKeyEvents) {
+      CGEventSetIntegerValueField(event, kCGEventSourceUserData, s_deskflowInputTag);
+      if (isModifier(virtualKey)) {
+        CGEventSetType(event, kCGEventFlagsChanged);
+      }
+    }
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
   } else {
@@ -690,7 +696,10 @@ void OSXKeyState::fakeKey(const Keystroke &keystroke)
     );
 
     setKeyboardModifiers(virtualKey, keyDown);
-    if (postHIDVirtualKey(virtualKey, keyDown) != KERN_SUCCESS) {
+    if (m_tagKeyEvents) {
+      // IOHID events cannot carry the marker that keeps remote keys out of the capture tap.
+      postKeyboardKey(virtualKey, keyDown);
+    } else if (postHIDVirtualKey(virtualKey, keyDown) != KERN_SUCCESS) {
       LOG_WARN("fail to post hid event");
       postKeyboardKey(virtualKey, keyDown);
     }

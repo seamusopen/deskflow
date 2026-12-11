@@ -29,8 +29,15 @@ class MSWindowsDropTarget;
 class MSWindowsComputer : public PlatformComputer
 {
 public:
-  MSWindowsComputer(bool isPrimary, bool useHooks, IEventQueue *events, bool enableLangSync = false);
+  MSWindowsComputer(
+      bool isPrimary, bool useHooks, IEventQueue *events, bool enableLangSync = false, bool allowReverseInput = false
+  );
   ~MSWindowsComputer() override;
+
+  bool setReverseInputEdge(Direction edge) override;
+  bool isReverseInputEdge(int32_t x, int32_t y) const override;
+  bool beginReverseInput(int32_t x, int32_t y) override;
+  void endReverseInput() override;
 
   //! @name manipulators
   //@{
@@ -222,6 +229,7 @@ private: // HACK
 
   // save last position of mouse to compute next delta movement
   void saveMousePosition(int32_t x, int32_t y);
+  void updateReverseInputHook();
 
   // check if it is a modifier key repeating message
   bool isModifierRepeat(KeyModifierMask oldState, KeyModifierMask state, WPARAM wParam) const;
@@ -252,6 +260,10 @@ private:
 
   // true if hooks are not to be installed (useful for debugging)
   bool m_useHooks;
+  const bool m_allowReverseInput;
+  Direction m_reverseInputEdge = Direction::NoDirection;
+  bool m_reverseInputActive = false;
+  POINT m_reverseRestorePosition{};
 
   // true if mouse has entered the computer
   bool m_isOnComputer;

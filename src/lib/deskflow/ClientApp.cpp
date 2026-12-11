@@ -107,7 +107,11 @@ deskflow::Computer *ClientApp::createComputer()
 
 #if defined(Q_OS_WIN)
   return new deskflow::Computer(
-      new MSWindowsComputer(false, Settings::value(Settings::Core::UseHooks).toBool(), getEvents(), languageSync),
+      new MSWindowsComputer(
+          false, Settings::value(Settings::Core::UseHooks).toBool(), getEvents(), languageSync,
+          Settings::value(Settings::Core::BidirectionalInput).toBool() &&
+              Settings::value(Settings::Security::TlsEnabled).toBool()
+      ),
       getEvents()
   );
 #elif defined(Q_OS_MACOS)

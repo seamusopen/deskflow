@@ -81,6 +81,8 @@
 // enable; <unused>
 #define DESKFLOW_MSG_FAKE_INPUT DESKFLOW_HOOK_LAST_MSG + 12
 
+static constexpr wchar_t kDefaultDesktop[] = L"Default";
+
 static void send_keyboard_input(WORD wVk, WORD wScan, DWORD dwFlags)
 {
   INPUT inp;
@@ -171,6 +173,11 @@ void MSWindowsDesks::disable()
 void MSWindowsDesks::enter()
 {
   sendMessage(DESKFLOW_MSG_ENTER, 0, 0);
+}
+
+bool MSWindowsDesks::isDefaultDesktop() const
+{
+  return m_activeDeskName == kDefaultDesktop;
 }
 
 void MSWindowsDesks::leave(HKL keyLayout)
@@ -686,6 +693,10 @@ void MSWindowsDesks::deskThread(const void *vdesk)
     case DESKFLOW_MSG_SWITCH:
       if (m_useHooks) {
         MSWindowsHook::uninstall();
+        // A secondary computer may capture input only from the user's normal desktop.
+        if (!m_isPrimary && desk->m_name != kDefaultDesktop) {
+          break;
+        }
         if (m_screensaverNotify) {
           MSWindowsHook::uninstallScreenSaver();
           MSWindowsHook::installScreenSaver();
@@ -867,6 +878,9 @@ void MSWindowsDesks::checkDesk()
     m_activeDesk = desk;
     m_activeDeskName = name;
     sendMessage(DESKFLOW_MSG_SWITCH, 0, 0);
+    if (!m_isPrimary && m_useHooks) {
+      PostThreadMessage(m_threadID, DESKFLOW_MSG_DESK_CHANGED, 0, 0);
+    }
 
     // hide cursor on new desk
     if (!wasOnComputer) {

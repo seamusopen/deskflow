@@ -62,6 +62,11 @@ public:
   {
     return m_server;
   }
+
+  bool authenticatesPeers() const
+  {
+    return m_securityLevel == SecurityLevel::PeerAuth;
+  }
   //@}
 
 private:

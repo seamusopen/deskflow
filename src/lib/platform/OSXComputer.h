@@ -93,6 +93,7 @@ public:
   void setOptions(const OptionsList &options) override;
   void setSequenceNumber(uint32_t) override;
   bool isPrimary() const override;
+  void setReverseInputReceiving(bool receiving) override;
   std::string getSecureInputApp() const override;
 
   void waitForCarbonLoop() const;

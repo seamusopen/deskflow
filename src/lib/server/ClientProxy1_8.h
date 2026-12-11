@@ -8,6 +8,10 @@
 
 #include "server/ClientProxy1_7.h"
 
+namespace deskflow {
+struct ReverseInput;
+}
+
 class ClientProxy1_8 : public ClientProxy1_7
 {
 public:
@@ -16,7 +20,10 @@ public:
 
   void keyDown(KeyID, KeyModifierMask, KeyButton, const std::string &) override;
   void keyRepeat(KeyID, KeyModifierMask, int32_t count, KeyButton, const std::string &) override;
+  void sendReverseInput(const deskflow::ReverseInput &input) const;
 
 private:
+  bool parseMessage(const uint8_t *code) override;
   void synchronizeLanguages() const;
+  Server *m_server;
 };

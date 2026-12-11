@@ -71,6 +71,7 @@ This section contains general options it will begin with `[core]`
 | lastVersion   | M.m.p.t           | The version last run used for checking for updates |
 | port          | port #            | Port to use when connecting [default: 24800 |
 | preventSleep  | `true` or `false` | Prevent sleep when Deskflow is active [default: false] |
+| bidirectionalInput | `true` or `false` | Allow a paired Windows client to control the Mac server [default: false] |
 | processMode   | `1` or `0`        | The mode we use to start the process Service or Desktop |
 | computerName  | string            | Name used to identify the computer [default: machine's hostname] |
 | useHooks      | `true` or `false` | If Windows uses hooks or not [default: true] |
@@ -79,6 +80,12 @@ This section contains general options it will begin with `[core]`
 | enterCommand  | command | A command to run when the computer is entered. |
 | enableExitCommand | `true` or `false` | Should the exit command be triggered when the computer is exited [defaut: false] |
 | exitCommand  | command | A command to run when the computer is exited. |
+
+#### Bidirectional input
+
+Set up one Mac server and one Windows client as adjacent computers. In **Preferences**, turn on TLS and client certificate verification on the Mac, then trust the Windows client's fingerprint when prompted. Enable **Bidirectional keyboard and mouse** on both computers and save.
+
+Move either computer's physical mouse toward the other computer to control it with that mouse and keyboard. Move back across the shared edge to return to the Windows desktop when controlling the Mac. Moving the Mac mouse or using the Mac keyboard takes back control from Windows.
 
 ### Daemon
 

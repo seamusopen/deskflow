@@ -79,10 +79,13 @@
 HINSTANCE MSWindowsComputer::s_windowInstance = nullptr;
 MSWindowsComputer *MSWindowsComputer::s_computer = nullptr;
 
-MSWindowsComputer::MSWindowsComputer(bool isPrimary, bool useHooks, IEventQueue *events, bool enableLangSync)
+MSWindowsComputer::MSWindowsComputer(
+    bool isPrimary, bool useHooks, IEventQueue *events, bool enableLangSync, bool allowReverseInput
+)
     : PlatformComputer(events),
       m_isPrimary(isPrimary),
       m_useHooks(useHooks),
+      m_allowReverseInput(!isPrimary && useHooks && allowReverseInput),
       m_isOnComputer(m_isPrimary),
       m_hasMouse(GetSystemMetrics(SM_MOUSEPRESENT) != 0),
       m_events(events)
@@ -94,8 +97,8 @@ MSWindowsComputer::MSWindowsComputer(bool isPrimary, bool useHooks, IEventQueue 
 
   s_computer = this;
   try {
-    if (m_isPrimary && m_useHooks) {
-      m_hook.loadLibrary();
+    if ((m_isPrimary && m_useHooks) || m_allowReverseInput) {
+      m_hook.loadLibrary(m_isPrimary);
     }
 
     m_screensaver = new MSWindowsScreenSaver();
@@ -198,12 +201,15 @@ void MSWindowsComputer::enable()
     // watch jump zones
     m_hook.setMode(kHOOK_WATCH_JUMP_ZONE);
   }
+  updateReverseInputHook();
 }
 
 void MSWindowsComputer::disable()
 {
   LOG_DEBUG("disabling %s computer", m_isPrimary ? "primary" : "secondary");
   m_isEnabled = false;
+  endReverseInput();
+  updateReverseInputHook();
 
   // stop tracking the active desk
   m_desks->disable();
@@ -261,6 +267,7 @@ void MSWindowsComputer::enter()
 
   // now on computer
   m_isOnComputer = true;
+  updateReverseInputHook();
   setupMouseKeys();
 }
 
@@ -316,6 +323,102 @@ void MSWindowsComputer::leave()
 
   // now off computer
   m_isOnComputer = false;
+  updateReverseInputHook();
+}
+
+bool MSWindowsComputer::setReverseInputEdge(Direction edge)
+{
+  if (!m_allowReverseInput) {
+    return false;
+  }
+  m_reverseInputEdge = edge;
+  updateReverseInputHook();
+  return edge != Direction::NoDirection;
+}
+
+void MSWindowsComputer::updateReverseInputHook()
+{
+  if (!m_allowReverseInput) {
+    return;
+  }
+  if (!m_isEnabled || m_screensaverActive || !m_desks->isDefaultDesktop() ||
+      m_reverseInputEdge == Direction::NoDirection) {
+    m_hook.setMode(kHOOK_DISABLE);
+    return;
+  }
+  m_hook.setZone(m_x, m_y, m_w, m_h, getJumpZoneSize());
+  m_hook.setSides(1u << static_cast<unsigned>(m_reverseInputEdge));
+  m_hook.setMode(m_reverseInputActive ? kHOOK_RELAY_EVENTS : kHOOK_WATCH_JUMP_ZONE);
+}
+
+bool MSWindowsComputer::isReverseInputEdge(int32_t x, int32_t y) const
+{
+  if (!m_allowReverseInput || !m_isEnabled || m_reverseInputActive || m_screensaverActive ||
+      !m_desks->isDefaultDesktop()) {
+    return false;
+  }
+  using enum Direction;
+  switch (m_reverseInputEdge) {
+  case Left:
+    return x <= m_x;
+  case Right:
+    return x >= m_x + m_w - 1;
+  case Top:
+    return y <= m_y;
+  case Bottom:
+    return y >= m_y + m_h - 1;
+  default:
+    return false;
+  }
+}
+
+bool MSWindowsComputer::beginReverseInput(int32_t x, int32_t y)
+{
+  if (m_isOnComputer || !isReverseInputEdge(x, y) || !canLeave()) {
+    return false;
+  }
+
+  // Never take ownership of a key or button release after the down event went to Windows.
+  for (int key = 1; key < MSWindowsHook::kVirtualKeyCount; ++key) {
+    if (GetAsyncKeyState(key) < 0) {
+      return false;
+    }
+  }
+
+  m_keyLayout = AppUtilWindows::instance().getCurrentKeyboardLayout();
+  m_keyState->setKeyLayout(m_keyLayout);
+  m_keyState->updateKeyState();
+  m_keyState->saveModifiers();
+  m_reverseRestorePosition = {x, y};
+  m_reverseInputActive = true;
+  updateReverseInputHook();
+  m_desks->leave(m_keyLayout);
+  warpCursor(m_xCenter, m_yCenter);
+  nextMark();
+  return true;
+}
+
+void MSWindowsComputer::endReverseInput()
+{
+  if (!m_reverseInputActive) {
+    return;
+  }
+
+  m_reverseInputActive = false;
+  m_hook.setMode(kHOOK_DISABLE);
+  m_desks->enter();
+  if (m_screensaverActive || !m_desks->isDefaultDesktop()) {
+    return;
+  }
+  m_keyState->updateKeyState();
+  const int32_t insetX = std::min<int32_t>(4, (m_w - 1) / 2);
+  const int32_t insetY = std::min<int32_t>(4, (m_h - 1) / 2);
+  warpCursor(
+      std::clamp<int32_t>(m_reverseRestorePosition.x, m_x + insetX, m_x + m_w - 1 - insetX),
+      std::clamp<int32_t>(m_reverseRestorePosition.y, m_y + insetY, m_y + m_h - 1 - insetY)
+  );
+  nextMark();
+  updateReverseInputHook();
 }
 
 bool MSWindowsComputer::setClipboard(ClipboardID, const IClipboard *src)
@@ -868,12 +971,20 @@ bool MSWindowsComputer::onPreDispatch(HWND hwnd, UINT message, WPARAM wParam, LP
   case DESKFLOW_MSG_SCREEN_SAVER:
     return onScreensaver(wParam != 0);
 
+  case DESKFLOW_MSG_DESK_CHANGED:
+    if (m_allowReverseInput) {
+      updateReverseInputHook();
+      sendEvent(EventTypes::PrimaryComputerCaptureLost);
+    }
+    return true;
+
   case DESKFLOW_MSG_DEBUG:
     LOG_VERBOSE("hook: 0x%08x 0x%08x", wParam, lParam);
     return true;
   }
 
-  if (m_isPrimary) {
+  if (m_isPrimary ||
+      (m_allowReverseInput && (m_reverseInputEdge != Direction::NoDirection || message == DESKFLOW_MSG_MARK))) {
     return onPreDispatchPrimary(hwnd, message, wParam, lParam);
   }
 
@@ -1243,7 +1354,7 @@ bool MSWindowsComputer::onMouseMove(int32_t mx, int32_t my)
   // save position to compute delta of next motion
   saveMousePosition(mx, my);
 
-  if (m_isOnComputer) {
+  if (m_isOnComputer || (m_allowReverseInput && !m_reverseInputActive)) {
     // motion on primary computer
     sendEvent(EventTypes::PrimaryComputerMotionOnPrimary, MotionInfo::alloc(m_xCursor, m_yCursor));
   } else {
@@ -1301,11 +1412,16 @@ bool MSWindowsComputer::onScreensaver(bool activated)
   if (activated) {
     if (!m_screensaverActive && m_screensaver->checkStarted(DESKFLOW_MSG_SCREEN_SAVER, FALSE, 0)) {
       m_screensaverActive = true;
+      if (m_allowReverseInput) {
+        updateReverseInputHook();
+        sendEvent(EventTypes::PrimaryComputerCaptureLost);
+      }
       sendEvent(EventTypes::PrimaryScreenSaverActivated);
     }
   } else {
     if (m_screensaverActive) {
       m_screensaverActive = false;
+      updateReverseInputHook();
       sendEvent(EventTypes::PrimaryScreenSaverDeactivated);
     }
   }
@@ -1336,6 +1452,7 @@ bool MSWindowsComputer::onDisplayChange()
     }
 
     // send new computer info
+    updateReverseInputHook();
     sendEvent(EventTypes::ComputerShapeChanged);
 
     LOG_DEBUG("computer shape: %d,%d %dx%d %s", m_x, m_y, m_w, m_h, m_multimon ? "(multi-monitor)" : "");

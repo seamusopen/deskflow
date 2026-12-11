@@ -7,8 +7,10 @@
 #include "client/ServerProxy1_8.h"
 
 #include "base/Log.h"
+#include "client/Client.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
+#include "deskflow/ReverseInput.h"
 #include "deskflow/ipc/CoreIpc.h"
 
 #include <cstring>
@@ -35,7 +37,14 @@ ServerProxy::ConnectionResult ServerProxy1_8::parseHandshakeMessage(const uint8_
 ServerProxy::ConnectionResult ServerProxy1_8::parseMessage(const uint8_t *code)
 {
   auto result = ConnectionResult::Okay;
-  if (memcmp(code, kMsgDKeyDown, 4) == 0) {
+  if (memcmp(code, deskflow::ReverseInput::s_format, 4) == 0) {
+    deskflow::ReverseInput input;
+    if (!input.read(getStream()) ||
+        (input.type != deskflow::ReverseInput::Type::Start && input.type != deskflow::ReverseInput::Type::Stop)) {
+      return ConnectionResult::Disconnect;
+    }
+    getClient()->onReverseInput(input);
+  } else if (memcmp(code, kMsgDKeyDown, 4) == 0) {
     uint16_t id = 0;
     uint16_t mask = 0;
     uint16_t button = 0;

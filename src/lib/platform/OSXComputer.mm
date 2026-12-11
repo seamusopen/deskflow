@@ -496,6 +496,7 @@ void OSXComputer::postMouseEvent(CGPoint &pos) const
   CGEventSetDoubleValueField(event, kCGMouseEventDeltaX, deltaFX);
   CGEventSetDoubleValueField(event, kCGMouseEventDeltaY, deltaFY);
 
+  CGEventSetIntegerValueField(event, kCGEventSourceUserData, OSXKeyState::s_deskflowInputTag);
   CGEventPost(kCGHIDEventTap, event);
 
   CFRelease(event);
@@ -579,6 +580,7 @@ void OSXComputer::fakeMouseButton(ButtonID id, bool press)
   CGEventSetFlags(event, modifiers);
 
   m_buttonState.set(index, state);
+  CGEventSetIntegerValueField(event, kCGEventSourceUserData, OSXKeyState::s_deskflowInputTag);
   CGEventPost(kCGHIDEventTap, event);
 
   CFRelease(event);
@@ -635,6 +637,7 @@ void OSXComputer::fakeMouseWheel(ScrollDelta delta) const
     // Fix for sticky keys
     CGEventFlags modifiers = m_keyState->getModifierStateAsOSXFlags();
     CGEventSetFlags(scrollEvent, modifiers);
+    CGEventSetIntegerValueField(scrollEvent, kCGEventSourceUserData, OSXKeyState::s_deskflowInputTag);
 
     CGEventPost(kCGHIDEventTap, scrollEvent);
     CFRelease(scrollEvent);
@@ -894,6 +897,11 @@ void OSXComputer::setSequenceNumber(uint32_t seqNum)
 bool OSXComputer::isPrimary() const
 {
   return m_isPrimary;
+}
+
+void OSXComputer::setReverseInputReceiving(bool receiving)
+{
+  m_keyState->setTagKeyEvents(receiving);
 }
 
 void OSXComputer::sendEvent(EventTypes type, void *data) const
@@ -1677,6 +1685,10 @@ OSXComputer::handleCGInputEventSecondary(CGEventTapProxy proxy, CGEventType type
 CGEventRef OSXComputer::handleCGInputEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon)
 {
   OSXComputer *computer = (OSXComputer *)refcon;
+  if (event != nullptr &&
+      CGEventGetIntegerValueField(event, kCGEventSourceUserData) == OSXKeyState::s_deskflowInputTag) {
+    return event;
+  }
 
   switch (type) {
   case kCGEventLeftMouseDown:

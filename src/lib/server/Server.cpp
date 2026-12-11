@@ -10,6 +10,7 @@
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#include "common/Settings.h"
 #include "deskflow/AppUtil.h"
 #include "deskflow/Computer.h"
 #include "deskflow/DeskflowException.h"
@@ -17,22 +18,26 @@
 #include "deskflow/OptionTypes.h"
 #include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolTypes.h"
+#include "deskflow/ReverseInput.h"
 #include "deskflow/StreamChunker.h"
 #include "deskflow/ipc/CoreIpc.h"
 #include "net/TCPSocket.h"
 #include "server/ClientListener.h"
 #include "server/ClientProxy.h"
+#include "server/ClientProxy1_8.h"
 #include "server/ClientProxyUnknown.h"
 #include "server/PrimaryClient.h"
 
-#ifdef _WIN32
 #include <algorithm>
+#ifdef _WIN32
 #include <array>
 #endif
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
+#include <utility>
 
 using namespace deskflow::server;
 
@@ -152,6 +157,8 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Com
 
 Server::~Server()
 {
+  stopReverseInput(false);
+
   // remove event handlers and timers
   using enum EventTypes;
   m_events->removeHandler(KeyStateKeyDown, m_inputFilter);
@@ -208,6 +215,8 @@ bool Server::setConfig(const ServerConfig &config)
   if (!config.isComputer(m_primaryClient->getName())) {
     return false;
   }
+
+  stopReverseInput();
 
   // close clients that are connected but being dropped from the
   // configuration.
@@ -398,6 +407,7 @@ int32_t Server::getJumpZoneSize(const BaseClientProxy *client) const
 void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool forScreensaver)
 {
   assert(dst != nullptr);
+  stopReverseInput();
 
   int32_t dx;
   int32_t dy;
@@ -1073,9 +1083,188 @@ void Server::sendOptions(BaseClientProxy *client) const
     }
   }
 
+  if (const auto edge = reverseInputEdge(client); edge != Direction::NoDirection) {
+    optionsList.push_back(kOptionReverseInputEdge);
+    optionsList.push_back(static_cast<uint32_t>(edge));
+  }
+
   // send the options
   client->resetOptions();
   client->setOptions(optionsList);
+}
+
+Direction Server::reverseInputEdge(const BaseClientProxy *client) const
+{
+#if defined(Q_OS_MACOS)
+  if (m_clientListener != nullptr && m_clientListener->authenticatesPeers() &&
+      Settings::value(Settings::Core::BidirectionalInput).toBool() &&
+      dynamic_cast<const ClientProxy1_8 *>(client) != nullptr &&
+      std::distance(m_config->begin(), m_config->end()) == 2) {
+    const auto primary = getName(m_primaryClient);
+    const auto secondary = getName(client);
+    for (auto edge : {Direction::Left, Direction::Right, Direction::Top, Direction::Bottom}) {
+      if (m_config->getNeighbor(secondary, edge, 0.5f, nullptr) == primary) {
+        return edge;
+      }
+    }
+  }
+#else
+  (void)client;
+#endif
+  return Direction::NoDirection;
+}
+
+void Server::startReverseInput(ClientProxy1_8 *client, int32_t x, int32_t y)
+{
+  using enum Direction;
+  if (!m_clientSet.contains(client)) {
+    return;
+  }
+  const auto edge = reverseInputEdge(client);
+  if (edge == NoDirection) {
+    client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
+    return;
+  }
+  if (m_reverseClient == client) {
+    return;
+  }
+
+  const auto grant = deskflow::ReverseInput::position(deskflow::ReverseInput::Type::Start, x, y);
+  if (m_reverseClient != nullptr || (m_active != m_primaryClient && m_active != client) || m_activeSaver != nullptr ||
+      isLockedToComputerServer() || getNeighbor(client, edge, x, y) != m_primaryClient) {
+    client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
+    return;
+  }
+
+  int32_t left, top, width, height;
+  m_computer->getShape(left, top, width, height);
+  if (width <= 0 || height <= 0) {
+    client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
+    return;
+  }
+  if (edge == Left || edge == Right) {
+    x = edge == Left ? left + width - 1 : left;
+  } else {
+    y = edge == Top ? top + height - 1 : top;
+  }
+  x = std::clamp(x, left, left + width - 1);
+  y = std::clamp(y, top, top + height - 1);
+  if (m_active == client) {
+    // Return the Mac's pointer first so the Windows client receives the leave before the grant.
+    switchComputer(m_primaryClient, x, y, false);
+    if (m_active != m_primaryClient) {
+      client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
+      return;
+    }
+  }
+  stopSwitch();
+  m_x = x;
+  m_y = y;
+  m_xDelta = m_yDelta = m_xDelta2 = m_yDelta2 = 0;
+  m_reverseEdge = edge;
+  m_reverseClient = client;
+  auto *platformComputer = m_computer->getPlatformComputer();
+  platformComputer->setReverseInputReceiving(true);
+  platformComputer->fakeMouseMove(m_x, m_y);
+  client->sendReverseInput(grant);
+}
+
+void Server::stopReverseInput(bool notify)
+{
+  auto *client = std::exchange(m_reverseClient, nullptr);
+  if (client == nullptr) {
+    return;
+  }
+
+  auto *platformComputer = m_computer->getPlatformComputer();
+  platformComputer->fakeAllKeysUp();
+  for (const auto button : m_reverseButtons) {
+    platformComputer->fakeMouseButton(button, false);
+  }
+  m_reverseButtons.clear();
+  platformComputer->setReverseInputReceiving(false);
+  if (notify) {
+    client->sendReverseInput({deskflow::ReverseInput::Type::Stop});
+  }
+}
+
+void Server::moveReversePointer(int32_t dx, int32_t dy)
+{
+  using enum Direction;
+  int32_t left, top, width, height;
+  m_computer->getShape(left, top, width, height);
+  if (width <= 0 || height <= 0) {
+    stopReverseInput();
+    return;
+  }
+  const int32_t right = left + width - 1;
+  const int32_t bottom = top + height - 1;
+  int32_t x = m_x + dx;
+  int32_t y = m_y + dy;
+  if ((m_reverseEdge == Left && x > right) || (m_reverseEdge == Right && x < left) ||
+      (m_reverseEdge == Top && y > bottom) || (m_reverseEdge == Bottom && y < top)) {
+    stopReverseInput();
+    return;
+  }
+
+  m_x = std::clamp(x, left, right);
+  m_y = std::clamp(y, top, bottom);
+  m_computer->getPlatformComputer()->fakeMouseMove(m_x, m_y);
+}
+
+void Server::handleReverseInput(ClientProxy1_8 *client, const deskflow::ReverseInput &input)
+{
+  using enum deskflow::ReverseInput::Type;
+  const auto [value, modifiers, keyButton, count] = input.values;
+  if (input.type == Start) {
+    startReverseInput(client, static_cast<int16_t>(value), static_cast<int16_t>(modifiers));
+    return;
+  }
+  if (client != m_reverseClient) {
+    return;
+  }
+
+  auto *platformComputer = m_computer->getPlatformComputer();
+  switch (input.type) {
+  case Start:
+    break;
+  case Stop:
+    stopReverseInput(false);
+    break;
+  case Move:
+    moveReversePointer(static_cast<int16_t>(value), static_cast<int16_t>(modifiers));
+    break;
+  case Wheel:
+    platformComputer->fakeMouseWheel({static_cast<int16_t>(value), static_cast<int16_t>(modifiers)});
+    break;
+  case ButtonDown:
+  case ButtonUp:
+    if (value >= kButtonLeft && value <= kButtonExtra1) {
+      const auto button = static_cast<ButtonID>(value);
+      if (input.type == ButtonDown) {
+        if (m_reverseButtons.insert(button).second) {
+          platformComputer->fakeMouseButton(button, true);
+        }
+      } else if (m_reverseButtons.erase(button) != 0) {
+        platformComputer->fakeMouseButton(button, false);
+      }
+    }
+    break;
+  case KeyDown:
+  case KeyRepeat:
+  case KeyUp:
+    if (keyButton == 0 || keyButton >= IKeyState::s_numButtons) {
+      break;
+    }
+    if (input.type == KeyDown) {
+      platformComputer->fakeKeyDown(value, modifiers, keyButton, {});
+    } else if (input.type == KeyRepeat && count > 0 && count <= 128) {
+      platformComputer->fakeKeyRepeat(value, modifiers, count, keyButton, {});
+    } else if (input.type == KeyUp) {
+      platformComputer->fakeKeyUp(keyButton);
+    }
+    break;
+  }
 }
 
 void Server::processOptions()
@@ -1135,6 +1324,9 @@ void Server::handleShapeChanged(BaseClientProxy *client)
 {
   if (!m_clientSet.contains(client)) {
     return;
+  }
+  if (client == m_primaryClient || client == m_reverseClient) {
+    stopReverseInput();
   }
 
   LOG_DEBUG("computer \"%s\" shape changed", getName(client).c_str());
@@ -1225,6 +1417,7 @@ void Server::handleClipboardChanged(const Event &event, BaseClientProxy *client)
 
 void Server::handleKeyDownEvent(const Event &event)
 {
+  stopReverseInput();
   const auto *info = static_cast<IPlatformComputer::KeyInfo *>(event.getData());
   auto lang = AppUtil::instance().getCurrentLanguageCode();
   onKeyDown(info->m_key, info->m_mask, info->m_button, lang, info->m_computers.c_str());
@@ -1245,6 +1438,7 @@ void Server::handleKeyRepeatEvent(const Event &event)
 
 void Server::handleButtonDownEvent(const Event &event)
 {
+  stopReverseInput();
   const auto *info = static_cast<IPlatformComputer::ButtonInfo *>(event.getData());
   onMouseDown(info->m_button);
 }
@@ -1257,6 +1451,7 @@ void Server::handleButtonUpEvent(const Event &event)
 
 void Server::handleMotionPrimaryEvent(const Event &event)
 {
+  stopReverseInput();
   const auto *info = static_cast<IPlatformComputer::MotionInfo *>(event.getData());
   onMouseMovePrimary(info->m_x, info->m_y);
 }
@@ -1269,6 +1464,7 @@ void Server::handleMotionSecondaryEvent(const Event &event)
 
 void Server::handleWheelEvent(const Event &event)
 {
+  stopReverseInput();
   const auto *info = static_cast<IPlatformComputer::WheelInfo *>(event.getData());
   onMouseWheel(info->m_xDelta, info->m_yDelta);
 }
@@ -1484,6 +1680,7 @@ void Server::onScreensaver(bool activated)
   LOG_DEBUG("onScreenSaver %s", activated ? "activated" : "deactivated");
 
   if (activated) {
+    stopReverseInput();
     // save current computer and position
     m_activeSaver = m_active;
     m_xSaver = m_x;
@@ -1922,6 +2119,9 @@ bool Server::addClient(BaseClientProxy *client)
 
 bool Server::removeClient(BaseClientProxy *client)
 {
+  if (client == m_reverseClient) {
+    stopReverseInput(false);
+  }
   using enum EventTypes;
   // return false if not in list
   ClientSet::iterator i = m_clientSet.find(client);

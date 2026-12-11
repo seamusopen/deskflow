@@ -1293,6 +1293,14 @@ Enabling this setting will disable the server config GUI.</source>
         <source>Remove all settings</source>
         <translation type="unfinished">Удалить все настройки</translation>
     </message>
+    <message>
+        <source>Enable on a Mac server and a Windows client. Both computers must use a trusted encrypted connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable bidirectional keyboard and mouse</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialogButtonBox</name>

@@ -56,7 +56,7 @@ MSWindowsHook::~MSWindowsHook()
   }
 }
 
-void MSWindowsHook::loadLibrary()
+void MSWindowsHook::loadLibrary(bool isPrimary)
 {
   if (g_processID == 0) {
     g_processID = GetCurrentProcessId();
@@ -68,6 +68,7 @@ void MSWindowsHook::loadLibrary()
     LOG_INFO("restarting your computer may solve this error");
     throw DisplayOpenFailureException();
   }
+  g_isPrimary = isPrimary;
 }
 
 int MSWindowsHook::init(DWORD threadID)
@@ -483,7 +484,7 @@ static LRESULT CALLBACK keyboardLLHook(int code, WPARAM wParam, LPARAM lParam)
     KBDLLHOOKSTRUCT *info = reinterpret_cast<KBDLLHOOKSTRUCT *>(lParam);
 
     bool const injected = info->flags & LLKHF_INJECTED;
-    if (!g_isPrimary && injected) {
+    if (!g_isPrimary && (injected || g_mode != kHOOK_RELAY_EVENTS)) {
       return CallNextHookEx(g_keyboardLL, code, wParam, lParam);
     }
 
@@ -611,11 +612,12 @@ static bool mouseHookHandler(WPARAM wParam, int32_t x, int32_t y, int32_t data)
         inside = (y >= g_yComputer + g_hComputer - g_zoneSize);
       }
 
-      // relay the event
-      PostThreadMessage(g_threadID, DESKFLOW_MSG_MOUSE_MOVE, x, y);
+      if (g_isPrimary || inside) {
+        PostThreadMessage(g_threadID, DESKFLOW_MSG_MOUSE_MOVE, x, y);
+      }
 
-      // if inside and not bogus then eat the event
-      return inside && !bogus;
+      // Leave the Windows cursor free until the peer grants reverse input.
+      return g_isPrimary && inside && !bogus;
     }
   }
 
@@ -630,7 +632,8 @@ static LRESULT CALLBACK mouseLLHook(int code, WPARAM wParam, LPARAM lParam)
     MSLLHOOKSTRUCT *info = reinterpret_cast<MSLLHOOKSTRUCT *>(lParam);
 
     bool const injected = info->flags & LLMHF_INJECTED;
-    if (!g_isPrimary && injected) {
+    if (!g_isPrimary &&
+        (injected || g_mode == kHOOK_DISABLE || (g_mode == kHOOK_WATCH_JUMP_ZONE && wParam != WM_MOUSEMOVE))) {
       return CallNextHookEx(g_mouseLL, code, wParam, lParam);
     }
 

@@ -23,11 +23,13 @@
 #include <vector>
 
 class BaseClientProxy;
+class ClientProxy1_8;
 class EventQueueTimer;
 class PrimaryClient;
 class InputFilter;
 namespace deskflow {
 class Computer;
+struct ReverseInput;
 }
 class IEventQueue;
 class Thread;
@@ -160,6 +162,7 @@ public:
   destroyed when the client disconnects or is disconnected.
   */
   void adoptClient(BaseClientProxy *client);
+  void handleReverseInput(ClientProxy1_8 *client, const deskflow::ReverseInput &input);
 
   //! Disconnect clients
   /*!
@@ -299,6 +302,10 @@ private:
 
   // send computer options to \c client
   void sendOptions(BaseClientProxy *client) const;
+  Direction reverseInputEdge(const BaseClientProxy *client) const;
+  void startReverseInput(ClientProxy1_8 *client, int32_t x, int32_t y);
+  void stopReverseInput(bool notify = true);
+  void moveReversePointer(int32_t dx, int32_t dy);
 
   // process options from configuration
   void processOptions();
@@ -378,6 +385,10 @@ private:
 
   // the client with focus
   BaseClientProxy *m_active = nullptr;
+
+  ClientProxy1_8 *m_reverseClient = nullptr;
+  Direction m_reverseEdge = Direction::NoDirection;
+  std::set<ButtonID> m_reverseButtons;
 
   // current configuration
   ServerConfig *m_config = nullptr;

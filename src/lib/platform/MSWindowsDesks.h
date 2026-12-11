@@ -75,6 +75,8 @@ public:
   */
   void disable();
 
+  bool isDefaultDesktop() const;
+
   //! Notify of entering a desk
   /*!
   Prepares a desk for when the cursor enters it.

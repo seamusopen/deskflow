@@ -10,6 +10,7 @@
 
 #include "deskflow/IClient.h"
 
+#include "base/DirectionTypes.h"
 #include "base/Event.h"
 #include "base/EventTypes.h"
 #include "common/Enums.h"
@@ -23,6 +24,7 @@ class Event;
 class EventQueueTimer;
 namespace deskflow {
 class Computer;
+struct ReverseInput;
 }
 class ServerProxy;
 class IDataSocket;
@@ -188,10 +190,14 @@ public:
   void screensaver(bool activate) override;
   void resetOptions() override;
   void setOptions(const OptionsList &options) override;
+  void onReverseInput(const deskflow::ReverseInput &input);
   std::string getName() const override;
 
 private:
   void saveRelativeRestorePosition();
+  void setReverseInputEdge(Direction edge);
+  void stopReverseInput(bool notify);
+  void handleReverseCaptureEvent(const Event &event);
   void sendClipboard(ClipboardID);
   void sendEvent(deskflow::EventTypes);
   void sendConnectionFailedEvent(const char *msg);
@@ -229,6 +235,15 @@ private:
   ServerProxy *m_server = nullptr;
   bool m_ready = false;
   bool m_active = false;
+  enum class ReverseCapture
+  {
+    Idle,
+    WaitingForServer,
+    Active
+  };
+  ReverseCapture m_reverseCapture = ReverseCapture::Idle;
+  Direction m_reverseEdge = Direction::NoDirection;
+  bool m_reverseHandlersInstalled = false;
   bool m_suspended = false;
   bool m_connectOnResume = false;
   bool m_ownClipboard[kClipboardEnd];

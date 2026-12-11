@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "base/DirectionTypes.h"
+
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/IComputer.h"
 #include "deskflow/IKeyState.h"
@@ -144,6 +146,24 @@ public:
   Return true iff this computer is a primary computer.
   */
   virtual bool isPrimary() const = 0;
+  virtual void setReverseInputReceiving(bool)
+  {
+  }
+  virtual bool setReverseInputEdge(Direction)
+  {
+    return false;
+  }
+  virtual bool isReverseInputEdge(int32_t, int32_t) const
+  {
+    return false;
+  }
+  virtual bool beginReverseInput(int32_t, int32_t)
+  {
+    return false;
+  }
+  virtual void endReverseInput()
+  {
+  }
 
   //@}
   // IKeyState overrides

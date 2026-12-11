@@ -1295,6 +1295,14 @@ Al habilitar esta opción, se deshabilitará la interfaz gráfica de usuario (GU
         <source>Remove all settings</source>
         <translation type="unfinished">Eliminar todas las configuraciones</translation>
     </message>
+    <message>
+        <source>Enable on a Mac server and a Windows client. Both computers must use a trusted encrypted connection.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable bidirectional keyboard and mouse</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialogButtonBox</name>

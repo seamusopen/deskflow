@@ -85,6 +85,11 @@ public:
   void pollPressedKeys(KeyButtonSet &pressedKeys) const override;
 
   CGEventFlags getModifierStateAsOSXFlags() const;
+  static constexpr int64_t s_deskflowInputTag = 0x4445534b464c4f57;
+  void setTagKeyEvents(bool tag)
+  {
+    m_tagKeyEvents = tag;
+  }
 
 protected:
   // KeyState overrides
@@ -168,4 +173,5 @@ private:
   bool m_controlRightPressed;
   bool m_altRightPressed;
   bool m_superRightPressed;
+  bool m_tagKeyEvents = false;
 };
