@@ -378,11 +378,9 @@ bool MSWindowsComputer::beginReverseInput(int32_t x, int32_t y)
     return false;
   }
 
-  // Never take ownership of a key or button release after the down event went to Windows.
-  for (int key = 1; key < MSWindowsHook::kVirtualKeyCount; ++key) {
-    if (GetAsyncKeyState(key) < 0) {
-      return false;
-    }
+  if (!m_hook.beginReverseInput()) {
+    LOG_DEBUG("reverse input unavailable while a button or non-modifier key is held or capture is disabled");
+    return false;
   }
 
   m_keyLayout = AppUtilWindows::instance().getCurrentKeyboardLayout();

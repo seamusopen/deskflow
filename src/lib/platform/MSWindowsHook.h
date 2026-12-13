@@ -65,6 +65,8 @@ public:
 
   void setMode(EHookMode mode);
 
+  bool beginReverseInput();
+
   //! Copy the hook's physical key state; false until it has observed an event.
   static bool getPhysicalKeyState(BYTE keys[kVirtualKeyCount]);
 

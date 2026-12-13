@@ -9,7 +9,9 @@
 #include "base/DirectionTypes.h"
 #include "base/Log.h"
 #include "deskflow/DisplayException.h"
+#include "platform/MSWindowsReverseKeys.h"
 
+#include <atomic>
 #include <cstring>
 #include <mutex>
 
@@ -25,7 +27,7 @@ static HHOOK g_getMessage = nullptr;
 static HHOOK g_keyboardLL = nullptr;
 static HHOOK g_mouseLL = nullptr;
 static bool g_screenSaver = false;
-static EHookMode g_mode = kHOOK_DISABLE;
+static std::atomic<EHookMode> g_mode{kHOOK_DISABLE};
 static uint32_t g_zoneSides = 0;
 static int32_t g_zoneSize = 0;
 static int32_t g_xComputer = 0;
@@ -41,6 +43,7 @@ static WCHAR g_lastChars[MSWindowsHook::kVirtualKeyCount] = {0};
 static BYTE g_lastNoAltGr[MSWindowsHook::kVirtualKeyCount] = {0};
 static bool g_keyStateValid = false;
 static std::mutex g_keyStateMutex;
+static MSWindowsReverseKeys g_reverseKeys;
 static DWORD g_hookThread = 0;
 static bool g_fakeServerInput = false;
 static BOOL g_isPrimary = TRUE;
@@ -147,7 +150,27 @@ void MSWindowsHook::setMode(EHookMode mode)
     // no change
     return;
   }
+  if (!g_isPrimary && mode != kHOOK_RELAY_EVENTS) {
+    std::lock_guard<std::mutex> lock(g_keyStateMutex);
+    g_mode = mode;
+    g_keyStateValid = false;
+    return;
+  }
   g_mode = mode;
+}
+
+bool MSWindowsHook::beginReverseInput()
+{
+  std::lock_guard<std::mutex> lock(g_keyStateMutex);
+  if (g_mode != kHOOK_WATCH_JUMP_ZONE || !g_reverseKeys.begin([](int key) { return GetAsyncKeyState(key) < 0; })) {
+    return false;
+  }
+
+  // Start the remote keyboard with no modifiers inherited from the Windows desktop.
+  std::memset(g_keyState, 0, sizeof(g_keyState));
+  g_keyStateValid = true;
+  g_mode = kHOOK_RELAY_EVENTS;
+  return true;
 }
 
 bool MSWindowsHook::getPhysicalKeyState(BYTE keys[MSWindowsHook::kVirtualKeyCount])
@@ -179,7 +202,7 @@ static void keyboardGetState(BYTE keys[MSWindowsHook::kVirtualKeyCount], DWORD v
   // Test whether GetAsyncKeyState() is being honest with us
   key = GetAsyncKeyState(vkCode);
 
-  if (key & 0x80) {
+  if (g_isPrimary && (key & 0x80)) {
     // The only time we know for sure that GetAsyncKeyState() is working
     // is when it tells us that the current key is down.
     // In this case, update g_keyState to reflect what GetAsyncKeyState()
@@ -484,8 +507,15 @@ static LRESULT CALLBACK keyboardLLHook(int code, WPARAM wParam, LPARAM lParam)
     KBDLLHOOKSTRUCT *info = reinterpret_cast<KBDLLHOOKSTRUCT *>(lParam);
 
     bool const injected = info->flags & LLKHF_INJECTED;
-    if (!g_isPrimary && (injected || g_mode != kHOOK_RELAY_EVENTS)) {
-      return CallNextHookEx(g_keyboardLL, code, wParam, lParam);
+    if (!g_isPrimary) {
+      bool local = injected || g_mode != kHOOK_RELAY_EVENTS;
+      if (!local) {
+        std::lock_guard<std::mutex> lock(g_keyStateMutex);
+        local = g_reverseKeys.keepLocal(info->vkCode, (info->flags & LLKHF_UP) != 0);
+      }
+      if (local) {
+        return CallNextHookEx(g_keyboardLL, code, wParam, lParam);
+      }
     }
 
     WPARAM wParam = info->vkCode;
