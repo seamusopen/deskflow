@@ -83,6 +83,8 @@ public:
   */
   void enter();
 
+  bool beginReverseInput();
+
   //! Notify of leaving a desk
   /*!
   Prepares a desk for when the cursor leaves it.
@@ -241,6 +243,7 @@ private:
 
   // true if hooks are to be installed (when debugging, it can be useful to disable hooks)
   bool m_useHooks;
+  bool m_reverseInputReady = false;
 
   // true if mouse has entered the computer
   bool m_isOnComputer;

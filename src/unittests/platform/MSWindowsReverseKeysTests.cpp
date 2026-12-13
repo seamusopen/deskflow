@@ -8,6 +8,38 @@
 
 #include "platform/MSWindowsReverseKeys.h"
 
+void MSWindowsReverseKeysTests::leftAltBecomesCommand()
+{
+  KeyID alt = kKeyAlt_L;
+  KeyModifierMask mask = KeyModifierAlt;
+  MSWindowsReverseKeys::mapLeftAlt(alt, mask, true);
+  QCOMPARE(alt, kKeySuper_L);
+  QCOMPARE(mask, KeyModifierSuper);
+  for (KeyID id : {'c', 'v', 'a', 'x', 'z'}) {
+    KeyID key = id;
+    mask = KeyModifierShift | KeyModifierAlt;
+    MSWindowsReverseKeys::mapLeftAlt(key, mask, true);
+    QCOMPARE(key, id);
+    QCOMPARE(mask, KeyModifierShift | KeyModifierSuper);
+  }
+  alt = kKeyAlt_L;
+  mask = 0;
+  MSWindowsReverseKeys::mapLeftAlt(alt, mask, false);
+  QCOMPARE(alt, kKeySuper_L);
+  QCOMPARE(mask, KeyModifierMask{0});
+}
+
+void MSWindowsReverseKeysTests::otherModifiersStayUnchanged()
+{
+  for (KeyID id : {kKeyAltGr, kKeyAlt_R, kKeyControl_L, kKeySuper_L}) {
+    KeyID key = id;
+    KeyModifierMask mask = KeyModifierControl | KeyModifierAlt;
+    MSWindowsReverseKeys::mapLeftAlt(key, mask, false);
+    QCOMPARE(key, id);
+    QCOMPARE(mask, KeyModifierControl | KeyModifierAlt);
+  }
+}
+
 void MSWindowsReverseKeysTests::heldModifiersStayLocalUntilReleased()
 {
   MSWindowsReverseKeys keys;

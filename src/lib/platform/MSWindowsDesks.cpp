@@ -80,6 +80,7 @@
 #define DESKFLOW_MSG_FAKE_REL_MOVE DESKFLOW_HOOK_LAST_MSG + 11
 // enable; <unused>
 #define DESKFLOW_MSG_FAKE_INPUT DESKFLOW_HOOK_LAST_MSG + 12
+#define DESKFLOW_MSG_BEGIN_REVERSE DESKFLOW_HOOK_LAST_MSG + 13
 
 static constexpr wchar_t kDefaultDesktop[] = L"Default";
 
@@ -173,6 +174,13 @@ void MSWindowsDesks::disable()
 void MSWindowsDesks::enter()
 {
   sendMessage(DESKFLOW_MSG_ENTER, 0, 0);
+}
+
+bool MSWindowsDesks::beginReverseInput()
+{
+  m_reverseInputReady = false;
+  sendMessage(DESKFLOW_MSG_BEGIN_REVERSE, 0, 0);
+  return m_reverseInputReady;
 }
 
 bool MSWindowsDesks::isDefaultDesktop() const
@@ -723,7 +731,15 @@ void MSWindowsDesks::deskThread(const void *vdesk)
       }
       break;
 
+    case DESKFLOW_MSG_BEGIN_REVERSE:
+      m_reverseInputReady =
+          m_useHooks && !m_isPrimary && desk->m_name == kDefaultDesktop && MSWindowsHook::beginReverseInput();
+      break;
+
     case DESKFLOW_MSG_ENTER:
+      if (!m_isPrimary && m_useHooks) {
+        MSWindowsHook::endReverseInput();
+      }
       m_isOnComputer = true;
       deskEnter(desk);
       break;

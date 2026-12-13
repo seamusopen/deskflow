@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "deskflow/KeyTypes.h"
 #include "platform/MSWindowsHook.h"
 
 #include <bitset>
@@ -13,6 +14,17 @@
 class MSWindowsReverseKeys
 {
 public:
+  // The reverse peer is a Mac. Keep the original button for matching key-up.
+  static void mapLeftAlt(KeyID &key, KeyModifierMask &mask, bool leftAltDown)
+  {
+    if (key == kKeyAlt_L) {
+      key = kKeySuper_L;
+    }
+    if (leftAltDown) {
+      mask = (mask & ~KeyModifierAlt) | KeyModifierSuper;
+    }
+  }
+
   bool begin(auto isDown)
   {
     m_local.reset();

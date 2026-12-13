@@ -159,20 +159,6 @@ void MSWindowsHook::setMode(EHookMode mode)
   g_mode = mode;
 }
 
-bool MSWindowsHook::beginReverseInput()
-{
-  std::lock_guard<std::mutex> lock(g_keyStateMutex);
-  if (g_mode != kHOOK_WATCH_JUMP_ZONE || !g_reverseKeys.begin([](int key) { return GetAsyncKeyState(key) < 0; })) {
-    return false;
-  }
-
-  // Start the remote keyboard with no modifiers inherited from the Windows desktop.
-  std::memset(g_keyState, 0, sizeof(g_keyState));
-  g_keyStateValid = true;
-  g_mode = kHOOK_RELAY_EVENTS;
-  return true;
-}
-
 bool MSWindowsHook::getPhysicalKeyState(BYTE keys[MSWindowsHook::kVirtualKeyCount])
 {
   std::lock_guard<std::mutex> lock(g_keyStateMutex);
@@ -679,6 +665,37 @@ static LRESULT CALLBACK mouseLLHook(int code, WPARAM wParam, LPARAM lParam)
   return CallNextHookEx(g_mouseLL, code, wParam, lParam);
 }
 
+bool MSWindowsHook::beginReverseInput()
+{
+#if NO_GRAB_KEYBOARD
+  return false;
+#else
+  std::lock_guard<std::mutex> lock(g_keyStateMutex);
+  if (g_isPrimary || !g_mouseLL || g_keyboardLL || g_mode != kHOOK_WATCH_JUMP_ZONE ||
+      !g_reverseKeys.begin([](int key) { return GetAsyncKeyState(key) < 0; })) {
+    return false;
+  }
+
+  // Receive physical modifiers before local remappers, only while controlling the Mac.
+  g_keyboardLL = SetWindowsHookEx(WH_KEYBOARD_LL, &keyboardLLHook, nullptr, 0);
+  if (!g_keyboardLL) {
+    return false;
+  }
+  std::memset(g_keyState, 0, sizeof(g_keyState));
+  g_keyStateValid = true;
+  g_mode = kHOOK_RELAY_EVENTS;
+  return true;
+#endif
+}
+
+void MSWindowsHook::endReverseInput()
+{
+  if (g_keyboardLL) {
+    UnhookWindowsHookEx(g_keyboardLL);
+    g_keyboardLL = nullptr;
+  }
+}
+
 EHookResult MSWindowsHook::install()
 {
   assert(g_getMessage == nullptr || g_screenSaver);
@@ -698,39 +715,23 @@ EHookResult MSWindowsHook::install()
   // reset fake input flag
   g_fakeServerInput = false;
 
-  // install low-level hooks.  we require that they both get installed.
+  // A client watches the screen edge until the server grants reverse input.
   g_mouseLL = SetWindowsHookEx(WH_MOUSE_LL, &mouseLLHook, nullptr, 0);
 #if !NO_GRAB_KEYBOARD
-  g_keyboardLL = SetWindowsHookEx(WH_KEYBOARD_LL, &keyboardLLHook, nullptr, 0);
-  if (g_mouseLL == nullptr || g_keyboardLL == nullptr) {
-    if (g_keyboardLL != nullptr) {
-      UnhookWindowsHookEx(g_keyboardLL);
-      g_keyboardLL = nullptr;
-    }
-    if (g_mouseLL != nullptr) {
-      UnhookWindowsHookEx(g_mouseLL);
-      g_mouseLL = nullptr;
+  if (g_isPrimary) {
+    g_keyboardLL = SetWindowsHookEx(WH_KEYBOARD_LL, &keyboardLLHook, nullptr, 0);
+    if (!g_keyboardLL) {
+      uninstall();
+      return kHOOK_FAILED;
     }
   }
 #endif
-  // clang-format off
-  // check that we got all the hooks we wanted
-  if (
-      (g_mouseLL == nullptr) ||
-#if !NO_GRAB_KEYBOARD
-      (g_keyboardLL == nullptr)
-#endif
-  ) {
+  if (!g_mouseLL) {
     uninstall();
     return kHOOK_FAILED;
   }
-  // clang-format on
-  if (g_keyboardLL != nullptr || g_mouseLL != nullptr) {
-    g_hookThread = GetCurrentThreadId();
-    return kHOOK_OKAY_LL;
-  }
-
-  return kHOOK_OKAY;
+  g_hookThread = GetCurrentThreadId();
+  return kHOOK_OKAY_LL;
 }
 
 int MSWindowsHook::uninstall()
@@ -743,10 +744,7 @@ int MSWindowsHook::uninstall()
   std::memset(g_lastNoAltGr, 0, sizeof(g_lastNoAltGr));
 
   // uninstall hooks
-  if (g_keyboardLL != nullptr) {
-    UnhookWindowsHookEx(g_keyboardLL);
-    g_keyboardLL = nullptr;
-  }
+  endReverseInput();
   if (g_mouseLL != nullptr) {
     UnhookWindowsHookEx(g_mouseLL);
     g_mouseLL = nullptr;

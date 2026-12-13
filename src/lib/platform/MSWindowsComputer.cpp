@@ -26,6 +26,7 @@
 #include "platform/MSWindowsDesks.h"
 #include "platform/MSWindowsEventQueueBuffer.h"
 #include "platform/MSWindowsKeyState.h"
+#include "platform/MSWindowsReverseKeys.h"
 #include "platform/MSWindowsScreenSaver.h"
 
 #include <Shlobj.h>
@@ -378,7 +379,7 @@ bool MSWindowsComputer::beginReverseInput(int32_t x, int32_t y)
     return false;
   }
 
-  if (!m_hook.beginReverseInput()) {
+  if (!m_desks->beginReverseInput()) {
     LOG_DEBUG("reverse input unavailable while a button or non-modifier key is held or capture is disabled");
     return false;
   }
@@ -1238,6 +1239,9 @@ bool MSWindowsComputer::onKey(WPARAM wParam, LPARAM lParam)
       button = mappedButton;
     }
     if (key != kKeyNone) {
+      if (m_reverseInputActive) {
+        MSWindowsReverseKeys::mapLeftAlt(key, mask, isKeyDown(m_keyState->virtualKeyToButton(VK_LMENU)));
+      }
       // do it
       m_keyState->sendKeyEvent(
           getEventTarget(), ((lParam & 0x80000000u) == 0), ((lParam & 0x40000000u) != 0), key, mask,

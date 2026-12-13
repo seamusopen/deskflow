@@ -10,6 +10,8 @@ class MSWindowsReverseKeysTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void leftAltBecomesCommand();
+  void otherModifiersStayUnchanged();
   void heldModifiersStayLocalUntilReleased();
   void heldButtonsAndRegularKeysBlockSwitch();
   void newSessionDropsPreviousModifiers();
